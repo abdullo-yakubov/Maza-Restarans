@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(powershell -Command \"Start-Process 'C:\\\\Program Files\\\\Docker\\\\Docker\\\\Docker Desktop.exe'\")",
+      "Bash(curl -s -X POST http://localhost:5080/api/v1/auth/otp/request -H \"Content-Type: application/json\" -d '{\"phone\":\"+992937112233\"}' 2>&1 *)",
+      "Read(//tmp/**)",
+      "Bash(echo \"--- login as manager \\(seed phone +992900000002\\) ---\" *)",
+      "Read(//c/Users/user/AppData/Local/Temp/maza_screenshots_p4/**)",
+      "Bash(xargs grep -l \"class.*:\")"
+    ]
+  }
+}

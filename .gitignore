@@ -1,0 +1,39 @@
+# .NET
+backend/**/bin/
+backend/**/obj/
+*.user
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+
+# Env files
+.env
+infra/.env
+backend/**/.env
+frontend/.env
+!*.env.example
+backend/**/appsettings.Development.json
+backend/**/appsettings.Local.json
+
+# Uploaded media (local dev file storage)
+backend/**/uploads/
+
+# Logs
+*.log
+npm-debug.log*
+
+# IDE
+.vs/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+.claude/settings.local.json

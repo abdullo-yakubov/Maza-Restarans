@@ -1,0 +1,119 @@
+# Production deployment stack — runs under Docker Swarm so that updates are
+# rolling and zero-downtime (start-first ordering + healthcheck gating).
+#
+# One-time server setup:
+#   docker swarm init
+#
+# Deploy / redeploy:
+#   docker stack deploy -c docker-stack.prod.yml maza --with-registry-auth
+#
+# Images are built and pushed to GHCR by .github/workflows/cd.yml; this file
+# only ever references the :latest tag for the branch that is currently
+# considered "production" — the CD pipeline re-deploys the stack on every
+# push to main, so "latest" always means "what CI just built and tested".
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-maza}
+      POSTGRES_USER: ${POSTGRES_USER:-maza}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - maza_postgres_data:/var/lib/postgresql/data
+    networks: [maza]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-maza} -d ${POSTGRES_DB:-maza}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.role == manager]
+      restart_policy:
+        condition: on-failure
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - maza_redis_data:/data
+    networks: [maza]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.role == manager]
+      restart_policy:
+        condition: on-failure
+
+  backend:
+    image: ${BACKEND_IMAGE}
+    environment:
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-maza};Username=${POSTGRES_USER:-maza};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__Redis: redis:6379
+      Jwt__Secret: ${JWT_SECRET}
+      Jwt__Issuer: ${JWT_ISSUER:-maza-api}
+      Jwt__Audience: ${JWT_AUDIENCE:-maza-client}
+      Jwt__AccessTokenMinutes: ${JWT_ACCESS_MINUTES:-20}
+      Jwt__RefreshTokenDays: ${JWT_REFRESH_DAYS:-30}
+      Cors__AllowedOrigins__0: ${PUBLIC_URL}
+      FileStorage__RootPath: uploads
+      FileStorage__PublicBaseUrl: /uploads
+    volumes:
+      - maza_uploads:/app/uploads
+    networks: [maza]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    deploy:
+      replicas: 1
+      update_config:
+        order: start-first   # bring the new task up & healthy before stopping the old one
+        failure_action: rollback
+        delay: 5s
+      rollback_config:
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+
+  frontend:
+    image: ${FRONTEND_IMAGE}
+    ports:
+      - target: 80
+        published: 80
+        mode: ingress          # swarm routing mesh keeps the old task serving until the new one is healthy
+    networks: [maza]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:80/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+        parallelism: 1
+        failure_action: rollback
+        delay: 5s
+      rollback_config:
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+
+networks:
+  maza:
+    driver: overlay
+
+volumes:
+  maza_postgres_data:
+  maza_redis_data:
+  maza_uploads:

@@ -1,0 +1,182 @@
+name: CD
+
+# Build, test, containerize and zero-downtime-deploy on every push to main.
+# PRs only get the `ci.yml` validation workflow — this one is the production
+# pipeline and is gated by the `production` GitHub Environment, so it also
+# picks up any required reviewers/secrets configured there.
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false # never cancel a deploy mid-flight
+
+env:
+  REGISTRY: ghcr.io
+  BACKEND_IMAGE: ghcr.io/${{ github.repository }}/backend
+  FRONTEND_IMAGE: ghcr.io/${{ github.repository }}/frontend
+
+jobs:
+  backend-test:
+    name: Backend · build & test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('backend/**/*.csproj') }}
+      - run: dotnet restore
+      - run: dotnet build --no-restore -c Release
+      - run: dotnet test tests/Maza.Tests/Maza.Tests.csproj --no-build -c Release --logger "console;verbosity=minimal"
+
+  frontend-test:
+    name: Frontend · build & test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  publish:
+    name: Publish images
+    needs: [backend-test, frontend-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      backend-image: ${{ steps.tags.outputs.backend }}
+      frontend-image: ${{ steps.tags.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image tags
+        id: tags
+        run: |
+          sha=${GITHUB_SHA::12}
+          echo "backend=${{ env.BACKEND_IMAGE }}:${sha}" >> "$GITHUB_OUTPUT"
+          echo "frontend=${{ env.FRONTEND_IMAGE }}:${sha}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          push: true
+          tags: |
+            ${{ steps.tags.outputs.backend }}
+            ${{ env.BACKEND_IMAGE }}:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build & push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          push: true
+          build-args: |
+            VITE_API_BASE_URL=${{ vars.VITE_API_BASE_URL }}
+          tags: |
+            ${{ steps.tags.outputs.frontend }}
+            ${{ env.FRONTEND_IMAGE }}:latest
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    name: Deploy (zero-downtime)
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy stack file to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          source: "infra/docker-stack.prod.yml"
+          target: "~/maza"
+          strip_components: 1
+
+      - name: Deploy stack over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          BACKEND_IMAGE: ${{ needs.publish.outputs.backend-image }}
+          FRONTEND_IMAGE: ${{ needs.publish.outputs.frontend-image }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          PUBLIC_URL: ${{ secrets.PUBLIC_URL }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          envs: BACKEND_IMAGE,FRONTEND_IMAGE,GHCR_TOKEN,GHCR_ACTOR,POSTGRES_DB,POSTGRES_USER,POSTGRES_PASSWORD,JWT_SECRET,PUBLIC_URL
+          script: |
+            set -euo pipefail
+            cd ~/maza
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+            export BACKEND_IMAGE FRONTEND_IMAGE POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD JWT_SECRET PUBLIC_URL
+            docker pull "$BACKEND_IMAGE"
+            docker pull "$FRONTEND_IMAGE"
+            docker stack deploy -c docker-stack.prod.yml maza --with-registry-auth --prune
+            docker logout ghcr.io
+
+      - name: Wait for rollout to settle
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script: |
+            set -euo pipefail
+            for svc in maza_backend maza_frontend; do
+              for i in $(seq 1 30); do
+                state=$(docker service ls --filter "name=$svc" --format '{{.Replicas}}')
+                echo "$svc: $state"
+                want=$(echo "$state" | cut -d/ -f2)
+                have=$(echo "$state" | cut -d/ -f1)
+                [ "$have" = "$want" ] && break
+                sleep 5
+              done
+              [ "$have" = "$want" ] || { echo "::error::$svc failed to converge"; docker service ps "$svc" --no-trunc; exit 1; }
+            done
+
+      - name: Smoke test
+        run: curl -fsS --retry 5 --retry-delay 5 "${{ secrets.PUBLIC_URL }}/health"

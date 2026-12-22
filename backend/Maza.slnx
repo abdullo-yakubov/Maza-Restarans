@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Maza.Api/Maza.Api.csproj" />
+    <Project Path="src/Maza.Application/Maza.Application.csproj" />
+    <Project Path="src/Maza.Domain/Maza.Domain.csproj" />
+    <Project Path="src/Maza.Infrastructure/Maza.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Maza.Tests/Maza.Tests.csproj" />
+  </Folder>
+</Solution>
