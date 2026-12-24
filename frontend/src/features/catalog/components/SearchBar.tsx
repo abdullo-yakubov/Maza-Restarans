@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../../../app/store';
@@ -54,11 +54,17 @@ export default function SearchBar() {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const SpeechRecognitionCtor = useRef(getSpeechRecognition()).current;
+  // Detected once on mount; useState's lazy initializer keeps it stable between renders
+  // without reading a ref during render.
+  const [SpeechRecognitionCtor] = useState(getSpeechRecognition);
 
-  useEffect(() => {
+  // Keep the input in sync when the query changes from outside (e.g. chips, URL), using
+  // React's "adjust state while rendering" pattern instead of setState inside an effect.
+  const [syncedQ, setSyncedQ] = useState(filters.q);
+  if (filters.q !== syncedQ) {
+    setSyncedQ(filters.q);
     setLocal(filters.q);
-  }, [filters.q]);
+  }
 
   const commit = (value: string) => {
     dispatch(filterChanged({ q: value }));
