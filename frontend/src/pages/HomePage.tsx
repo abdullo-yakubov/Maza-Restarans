@@ -155,13 +155,12 @@ function HeroSection() {
 function NearbySection() {
   const { t } = useTranslation();
   const [geo, setGeo] = useState<{ lat: number; lng: number } | null>(null);
-  const [denied, setDenied] = useState(false);
+  // A browser without geolocation counts as "denied" from the first render, so the
+  // effect never has to set state synchronously.
+  const [denied, setDenied] = useState(() => !navigator.geolocation);
 
   useEffect(() => {
-    if (!navigator.geolocation) {
-      setDenied(true);
-      return;
-    }
+    if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => setGeo({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
       () => setDenied(true),

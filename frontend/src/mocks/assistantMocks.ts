@@ -1,4 +1,4 @@
-import { http, HttpResponse } from 'msw';
+import { http, HttpResponse, type JsonBodyType } from 'msw';
 
 export const mockVenues = [
   {
@@ -57,7 +57,7 @@ const mockCollections = [
   { id: 3, nameRu: 'Уютные кофейни', nameTj: 'Қаҳвахонаҳои бароҳат', nameEn: 'Cozy Cafes', type: 'editorial' },
 ];
 
-const mockVenueDetails: Record<string, any> = {
+const mockVenueDetails: Record<string, JsonBodyType> = {
   '1': {
     id: '1',
     name: 'Чойхона Рохат',

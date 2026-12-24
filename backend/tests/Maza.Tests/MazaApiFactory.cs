@@ -2,7 +2,6 @@ using Maza.Application.Auth;
 using Maza.Domain.Identity;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
@@ -44,14 +43,13 @@ public class MazaApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
-        builder.ConfigureAppConfiguration((_, config) =>
-        {
-            config.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:Default"] = _postgres.GetConnectionString(),
-                ["ConnectionStrings:Redis"] = _redis.GetConnectionString(),
-            });
-        });
+        // UseSetting, not ConfigureAppConfiguration: with minimal hosting, Program.cs reads the
+        // connection strings while the services are being registered (AddInfrastructure), and
+        // values added through ConfigureAppConfiguration only arrive later, at builder.Build().
+        // Settings passed here are visible from the very start, so the app talks to the test
+        // containers instead of the localhost:5433 database from appsettings.json.
+        builder.UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
+        builder.UseSetting("ConnectionStrings:Redis", _redis.GetConnectionString());
     }
 
     public string IssueAccessToken(Guid userId, params string[] roles)

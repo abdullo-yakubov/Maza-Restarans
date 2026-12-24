@@ -114,13 +114,14 @@ export default function FeedPage() {
   const slideRefs = useRef(new Map<string, HTMLDivElement>());
 
   const items = data?.items ?? [];
-  const hasMore = Boolean(data?.nextCursor);
+  const nextCursor = data?.nextCursor ?? null;
+  const hasMore = Boolean(nextCursor);
 
   const loadMore = useCallback(() => {
-    if (data?.nextCursor) {
-      setCursor(data.nextCursor);
+    if (nextCursor) {
+      setCursor(nextCursor);
     }
-  }, [data?.nextCursor]);
+  }, [nextCursor]);
 
   // Infinite-scroll sentinel, same IntersectionObserver pattern used by VenueGrid for
   // appending pages once the user nears the end of the list.
